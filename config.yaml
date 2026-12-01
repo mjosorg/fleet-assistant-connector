@@ -1,18 +1,20 @@
 name: "Fleet Assistant Connector"
 description: "Fleet assistant connector [DEV]"
-version: "2026.11.00"
+version: "2026.12.00"
 slug: "fleet_assistant_connector_dev"
 init: false
 url: https://github.com/mjosorg/fleet-assistant-connector
 hassio_api: true
 hassio_role: "manager"
 homeassistant_api: true
-ports:
-  8321/tcp: 8321
+# No `ports:` on purpose — the API on 8321 is only reached over the WireGuard
+# tunnel, which ends inside this container, so it must not be published on the host.
 privileged:
   - NET_ADMIN
+# Read-only: only used to check the reverse-proxy settings at startup.
 map:
-  - config:rw
+  - type: homeassistant_config
+    read_only: true
 devices:
   - /dev/net/tun
 arch:

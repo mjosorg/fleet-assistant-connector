@@ -1,3 +1,4 @@
+import time
 import requests
 import logging
 from typing import Optional
@@ -65,6 +66,39 @@ def update_supervisor(version: Optional[str] = None) -> None:
     except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError):
         # Supervisor restarted itself — connection drop is expected, not an error.
         logger.info("Supervisor update triggered; connection closed (Supervisor restarted)")
+
+
+def get_self_slug() -> Optional[str]:
+    """Returns this add-on's own slug (e.g. 'a1b2c3d4_fleet_assistant_connector_dev'), or None."""
+    try:
+        response = requests.get(
+            f"{SUPERVISOR_BASE_URL}/addons/self/info",
+            headers=_auth_headers(),
+            timeout=10,
+        )
+        response.raise_for_status()
+        return response.json().get("data", {}).get("slug")
+    except requests.RequestException as e:
+        logger.warning("Could not look up this add-on's own slug: %s", e)
+        return None
+
+
+def wait_for_supervisor(timeout: int = 300, interval: int = 5) -> bool:
+    """Polls the Supervisor until it answers again (after it restarted itself). Returns True if it did."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(interval)
+        try:
+            response = requests.get(
+                f"{SUPERVISOR_BASE_URL}/supervisor/ping",
+                headers=_auth_headers(),
+                timeout=5,
+            )
+            if response.ok:
+                return True
+        except requests.RequestException:
+            pass
+    return False
 
 
 def update_addon(slug: str) -> None:

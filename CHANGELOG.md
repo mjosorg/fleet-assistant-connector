@@ -1,3 +1,14 @@
+## 2026.12.00
+- **Security:** the API on port 8321 is no longer published on the Home Assistant host, and only answers requests from the Fleet Assistant server's tunnel address (`server.fleet_assistant_server_ip`). Before, anyone on the local network, and any other add-on, could download or delete backups and trigger updates. Other callers now get a 403, and the refusal is logged.
+- The API no longer freezes while a slow request runs. Creating a backup (up to 10 minutes) used to block every other request, including `/health` and `/updates/progress`.
+- `/updates/all` now runs updates in a safe order: other add-ons, then Core, then Supervisor (waiting until it is back), then OS, then this connector last. Before, an OS reboot, Supervisor restart or connector restart partway through dropped the remaining updates without an error.
+- Backup downloads no longer send an empty `Content-Length` header when the Supervisor doesn't report a size.
+- Removed the unused `background` field from `/backup/create` (it was accepted but never passed on to the Supervisor).
+- Home Assistant's config folder is now mapped read-only with the current `homeassistant_config` mapping (mounted at `/homeassistant`) instead of the legacy read-write `config` mapping. It is only read at startup to check the reverse-proxy settings.
+- Bumped the base image to `hassio-addons/base` 21.1.0 (Alpine 3.24.4, OpenSSL 3.5.9, bashio 0.20.0).
+- Updated `fastapi` to 0.165.0 and `uvicorn` to 0.55.0.
+- Smaller image (−13 MB): dropped the unused `coreutils` package and the duplicate `jq` (already in the base image), and `pip` is now removed after installing the Python packages.
+
 ## 2026.11.00
 - Bumped the base image to `hassio-addons/base` 21.0.10 (Alpine 3.24, curl 8.23.0). It still ships s6-overlay 3.2.3.2, so the banner and log-level overrides under `/package/admin/s6-overlay-3.2.3.2/` keep applying.
 - Updated Python dependencies: `requests` 2.34.2, `fastapi` 0.162.0, `uvicorn` 0.54.0, `websockets` 17.4.

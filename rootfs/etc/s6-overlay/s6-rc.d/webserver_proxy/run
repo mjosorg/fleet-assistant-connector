@@ -1,4 +1,6 @@
 #!/usr/bin/with-contenv bashio
 
 export LOG_LEVEL="$(bashio::config 'log_level' 'warning')"
+# Only the Fleet Assistant server, coming in over the WireGuard tunnel, may use the API.
+export FLEET_SERVER_IP="$(bashio::config 'server.fleet_assistant_server_ip')"
 exec python3 -u /etc/s6-overlay/scripts/webserver_handler.py

@@ -24,7 +24,6 @@ def create_partial_backup_supervisor(
     folders: Optional[list] = None,
     include_ha: bool = True,
     exclude_database: bool = False,
-    background: bool = False,
 ) -> str:
     """Triggers a partial backup via the Home Assistant Supervisor API."""
     if folders is None:
