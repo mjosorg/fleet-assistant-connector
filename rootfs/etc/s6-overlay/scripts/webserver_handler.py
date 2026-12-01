@@ -41,12 +41,15 @@ _LOG_LEVELS = {
     "error": logging.ERROR,
     "fatal": logging.CRITICAL,
 }
+# Same date/time/timezone format as the shell scripts' log lines (LOG_TIMESTAMP in the Dockerfile).
+LOG_DATEFMT = "%Y-%m-%d %H:%M:%S UTC%z"
+
 _log_level = _LOG_LEVELS.get(os.environ.get("LOG_LEVEL", "warning").lower(), logging.WARNING)
 
 logging.basicConfig(
     level=_log_level,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
+    datefmt=LOG_DATEFMT,
 )
 logger = logging.getLogger(__name__)
 
@@ -643,7 +646,7 @@ def _uvicorn_log_config():
     log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
     for formatter in log_config["formatters"].values():
         formatter["fmt"] = "%(asctime)s " + formatter["fmt"]
-        formatter["datefmt"] = "%Y-%m-%d %H:%M:%S"
+        formatter["datefmt"] = LOG_DATEFMT
     return log_config
 
 

@@ -6,6 +6,11 @@ FROM $BUILD_FROM
 # every service starting/stopping on every boot, which is just noise here.
 ENV S6_VERBOSITY=1
 
+# Date, time and timezone on every log line (e.g. "2026-12-01 12:12:40 UTC+0100").
+# bashio reads this for its own log lines; our scripts reuse it so all lines match.
+# The timezone comes from the TZ variable the Supervisor sets from Home Assistant.
+ENV LOG_TIMESTAMP="%F %T UTC%z"
+
 # Install requirements for add-on. jq, bash and curl already come with the base
 # image; pip is only needed during the build, so it's removed afterwards.
 RUN \

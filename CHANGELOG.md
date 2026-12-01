@@ -1,3 +1,6 @@
+## 2026.12.01
+- Log lines now show the date and timezone as well as the time (e.g. `2026-12-01 12:12:40 UTC+0100`, the offset from UTC), using Home Assistant's configured timezone. This applies to every log line: bashio's own lines, the startup banner, the log-level and WireGuard key lines, and the webserver's and uvicorn's logs.
+
 ## 2026.12.00
 - **Security:** the API on port 8321 is no longer published on the Home Assistant host, and only answers requests from the Fleet Assistant server's tunnel address (`server.fleet_assistant_server_ip`). Before, anyone on the local network, and any other add-on, could download or delete backups and trigger updates. Other callers now get a 403, and the refusal is logged.
 - The API no longer freezes while a slow request runs. Creating a backup (up to 10 minutes) used to block every other request, including `/health` and `/updates/progress`.

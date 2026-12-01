@@ -52,5 +52,5 @@ if bashio::config.exists log_level; then
 
     # Save determined log level so S6 can pick it up later
     echo -n "${log_level}" > /var/run/s6/container_environment/LOG_LEVEL
-    bashio::log.blue "[$(date +%T)] Log level is set to ${__BASHIO_LOG_LEVELS[$log_level]}"
+    bashio::log.blue "[$(date +"${__BASHIO_LOG_TIMESTAMP}")] Log level is set to ${__BASHIO_LOG_LEVELS[$log_level]}"
 fi
