@@ -1,8 +1,28 @@
+## 2026.12.01
+- Log lines now show the date and timezone as well as the time (e.g. `2026-12-01 12:12:40 UTC+0100`, the offset from UTC), using Home Assistant's configured timezone. This applies to every log line: bashio's own lines, the startup banner, the log-level and WireGuard key lines, and the webserver's and uvicorn's logs.
+
+## 2026.12.00
+- **Security:** the API on port 8321 is no longer published on the Home Assistant host, and only answers requests from the Fleet Assistant server's tunnel address (`server.fleet_assistant_server_ip`). Before, anyone on the local network, and any other add-on, could download or delete backups and trigger updates. Other callers now get a 403, and the refusal is logged.
+- The API no longer freezes while a slow request runs. Creating a backup (up to 10 minutes) used to block every other request, including `/health` and `/updates/progress`.
+- `/updates/all` now runs updates in a safe order: other add-ons, then Core, then Supervisor (waiting until it is back), then OS, then this connector last. Before, an OS reboot, Supervisor restart or connector restart partway through dropped the remaining updates without an error.
+- Backup downloads no longer send an empty `Content-Length` header when the Supervisor doesn't report a size.
+- Removed the unused `background` field from `/backup/create` (it was accepted but never passed on to the Supervisor).
+- Home Assistant's config folder is now mapped read-only with the current `homeassistant_config` mapping (mounted at `/homeassistant`) instead of the legacy read-write `config` mapping. It is only read at startup to check the reverse-proxy settings.
+- Bumped the base image to `hassio-addons/base` 21.1.0 (Alpine 3.24.4, OpenSSL 3.5.9, bashio 0.20.0).
+- Updated `fastapi` to 0.165.0 and `uvicorn` to 0.55.0.
+- Smaller image (−13 MB): dropped the unused `coreutils` package and the duplicate `jq` (already in the base image), and `pip` is now removed after installing the Python packages.
+
+## 2026.11.00
+- Bumped the base image to `hassio-addons/base` 21.0.10 (Alpine 3.24, curl 8.23.0). It still ships s6-overlay 3.2.3.2, so the banner and log-level overrides under `/package/admin/s6-overlay-3.2.3.2/` keep applying.
+- Updated Python dependencies: `requests` 2.34.2, `fastapi` 0.162.0, `uvicorn` 0.54.0, `websockets` 17.4.
+
 ## 2026.09.00
-- `/repairs` now also reports Home Assistant Core's own issue registry (auth expired, YAML errors, HACS restarts, etc.), not just the Supervisor resolution center. Core has no REST endpoint for this, so it's fetched over the Supervisor's Core websocket proxy (`repairs/list_issues`). Requires the add-on's new `homeassistant_api: true` permission.
-- Fixed `/system` crashing with `AttributeError` on every request — it assumed the Supervisor's `operating_system` field was an object with `board`/`version`, but it's actually a plain display string. Board and OS version are now read from the Supervisor's `/os/info` endpoint, falling back to `/host/info`'s `machine` field if that's unavailable.
-- Timestamped startup log lines that were missing them (the app banner, "Log level is set to...", the WireGuard public key line) — they used bashio's raw color-log functions, which skip its normal `[HH:MM:SS] LEVEL:` formatting. Also gave uvicorn's own log output (previously untimestamped) the same format as the webserver's own log lines.
-- Bumped base image to `ghcr.io/hassio-addons/base:21.0.4`.
+- `/repairs` now also returns HA Core repair issues (HACS restart required, integration errors, expired auth, etc.), fetched over the Core websocket API (`repairs/list_issues`) through the Supervisor proxy. Dismissed or ignored issues are skipped, and each issue has a `source` field. Supervisor and Core issues are fetched independently, so if one fails the other is still returned and the endpoint no longer returns a 502.
+- `/system`: `board` now comes from `/os/info` (the top-level board field is always null on HAOS), falling back to the machine type on non-HAOS installs. `operating_system` was replaced by a plain `os_version` string.
+- Added timestamps to the startup banner, the log-level message, the WireGuard public key line and uvicorn's own log output.
+- Added `websockets` as a pinned dependency.
+- Bumped the base image to `hassio-addons/base` 21.0.4.
+- Added a `.gitignore` for Python bytecode.
 
 ## 2026.08.00
 - Fixed startup INFO logs (reverse-proxy check, "Starting WireGuard...") sometimes printing even at `log_level: warning` — the `setup` service didn't declare a dependency on the base image's `base` bundle, so it could race ahead of `base-addon-log-level` and log before the configured level actually took effect.

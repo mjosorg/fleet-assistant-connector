@@ -4,10 +4,11 @@ import copy
 import json
 import asyncio
 import logging
+import ipaddress
 import requests
 import websockets
-from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from typing import List, Optional
 from pydantic import BaseModel, Field
 import uvicorn
@@ -26,6 +27,8 @@ from helper_updates import (
     update_os,
     update_supervisor,
     update_addon,
+    get_self_slug,
+    wait_for_supervisor,
 )
 
 # Maps the add-on's `log_level` option (bashio's convention) to Python's levels.
@@ -38,16 +41,53 @@ _LOG_LEVELS = {
     "error": logging.ERROR,
     "fatal": logging.CRITICAL,
 }
+# Same date/time/timezone format as the shell scripts' log lines (LOG_TIMESTAMP in the Dockerfile).
+LOG_DATEFMT = "%Y-%m-%d %H:%M:%S UTC%z"
+
 _log_level = _LOG_LEVELS.get(os.environ.get("LOG_LEVEL", "warning").lower(), logging.WARNING)
 
 logging.basicConfig(
     level=_log_level,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
+    datefmt=LOG_DATEFMT,
 )
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Fleet Assistant Supervisor Proxy")
+
+
+# --- Access control ---
+# The API can download and delete backups and trigger updates, and has no login
+# of its own. Only the Fleet Assistant server may call it, and it always comes in
+# over the WireGuard tunnel from its tunnel address (WireGuard's AllowedIPs only
+# lets that one source address through). Anything else — another add-on on the
+# Supervisor network, for example — gets a 403.
+def _parse_ip(value: str):
+    try:
+        return ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+
+
+_FLEET_SERVER_IP = _parse_ip(os.environ.get("FLEET_SERVER_IP", ""))
+if _FLEET_SERVER_IP is None:
+    logger.error(
+        "server.fleet_assistant_server_ip is not a valid IP address (%r) — all API requests will be refused",
+        os.environ.get("FLEET_SERVER_IP", ""),
+    )
+
+
+@app.middleware("http")
+async def only_allow_fleet_server(request: Request, call_next):
+    client_ip = _parse_ip(request.client.host) if request.client else None
+    if _FLEET_SERVER_IP is None or client_ip != _FLEET_SERVER_IP:
+        logger.warning(
+            "Refused %s %s from %s (only %s is allowed)",
+            request.method, request.url.path, client_ip, _FLEET_SERVER_IP,
+        )
+        return JSONResponse(status_code=403, content={"detail": "Forbidden"})
+    return await call_next(request)
+
 
 # --- Supervisor resolution-center issue enrichment ---
 # The Supervisor's /resolution/info only gives back machine slugs (type, context,
@@ -144,7 +184,6 @@ class BackupRequest(BaseModel):
     folders: Optional[List[str]] = None
     homeassistant: Optional[bool] = True
     homeassistant_exclude_database: Optional[bool] = False
-    background: Optional[bool] = False
 
 # --- Routes ---
 
@@ -180,7 +219,7 @@ def _proc_cpu_percent() -> float | None:
 
 
 @app.get("/system")
-async def system_health():
+def system_health():
     """Returns host system metrics: CPU, memory, disk, OS info."""
     from helper_backup import SUPERVISOR_BASE_URL, _auth_headers
     try:
@@ -241,7 +280,7 @@ async def system_health():
 
 
 @app.get("/apps")
-async def fetch_addons():
+def fetch_addons():
     """Returns the list of installed Home Assistant add-ons."""
     try:
         apps = get_installed_addons()
@@ -262,7 +301,7 @@ async def fetch_addons():
 
 
 @app.post("/backup/create")
-async def create_partial_backup(request: BackupRequest):
+def create_partial_backup(request: BackupRequest):
     """Triggers a partial backup via the Supervisor."""
     try:
         backup_slug = create_partial_backup_supervisor(
@@ -271,7 +310,6 @@ async def create_partial_backup(request: BackupRequest):
             folders=request.folders,
             include_ha=request.homeassistant,
             exclude_database=request.homeassistant_exclude_database,
-            background=request.background,
         )
         logger.info("Partial backup '%s' created (slug=%s)", request.name, backup_slug)
         return {
@@ -294,7 +332,7 @@ async def create_partial_backup(request: BackupRequest):
 
 
 @app.get("/backup/info/{slug}")
-async def backup_info_endpoint(slug: str):
+def backup_info_endpoint(slug: str):
     """Returns metadata for a specific backup. Returns 202 if not ready yet."""
     validate_slug(slug)
     try:
@@ -315,20 +353,24 @@ async def backup_info_endpoint(slug: str):
 
 
 @app.get("/backup/download/{slug}")
-async def download_backup_endpoint(slug: str, background_tasks: BackgroundTasks):
+def download_backup_endpoint(slug: str, background_tasks: BackgroundTasks):
     """Streams a backup file directly from the Supervisor."""
     validate_slug(slug)
     try:
         supervisor_response = get_backup_stream(slug)
         background_tasks.add_task(supervisor_response.close)
 
+        headers = {"Content-Disposition": f"attachment; filename=backup_{slug}.tar"}
+        # Only pass the size on when the Supervisor sent one — an empty
+        # Content-Length header is invalid HTTP.
+        content_length = supervisor_response.headers.get("Content-Length")
+        if content_length:
+            headers["Content-Length"] = content_length
+
         return StreamingResponse(
             supervisor_response.iter_content(chunk_size=8192),
             media_type="application/x-tar",
-            headers={
-                "Content-Disposition": f"attachment; filename=backup_{slug}.tar",
-                "Content-Length": supervisor_response.headers.get("Content-Length", "")
-            }
+            headers=headers,
         )
     except requests.HTTPError as e:
         logger.error("Failed to download backup '%s': Supervisor API error %s", slug, e.response.status_code)
@@ -339,7 +381,7 @@ async def download_backup_endpoint(slug: str, background_tasks: BackgroundTasks)
 
 
 @app.delete("/backup/delete/{slug}")
-async def delete_backup_endpoint(slug: str):
+def delete_backup_endpoint(slug: str):
     """Permanently deletes a backup from Home Assistant."""
     validate_slug(slug)
     try:
@@ -391,10 +433,8 @@ async def _fetch_core_repair_issues() -> list:
         return response.get("result", {}).get("issues", [])
 
 
-@app.get("/repairs")
-async def get_repairs():
-    """Returns active repair issues from both the Supervisor resolution center
-    and HA Core's issue registry (auth expired, YAML errors, HACS, etc.)."""
+def _fetch_supervisor_repair_issues() -> list:
+    """Fetches the Supervisor resolution-center issues (blocking; run in a thread)."""
     from helper_backup import SUPERVISOR_BASE_URL, _auth_headers
 
     issues = []
@@ -421,6 +461,16 @@ async def get_repairs():
         logger.error("Failed to fetch repairs from Supervisor: HTTP %s", e.response.status_code)
     except requests.RequestException as e:
         logger.error("Failed to reach Supervisor for repairs: %s", e)
+    return issues
+
+
+@app.get("/repairs")
+async def get_repairs():
+    """Returns active repair issues from both the Supervisor resolution center
+    and HA Core's issue registry (auth expired, YAML errors, HACS, etc.)."""
+    # The Supervisor call uses blocking `requests`, so it runs in a thread to
+    # keep the event loop free for other requests.
+    issues = await asyncio.to_thread(_fetch_supervisor_repair_issues)
 
     try:
         core_issues = await asyncio.wait_for(_fetch_core_repair_issues(), timeout=10)
@@ -443,7 +493,7 @@ async def get_repairs():
 
 
 @app.get("/updates/progress")
-async def get_update_progress():
+def get_update_progress():
     """Returns numeric install progress (0-100) for any update entity currently installing, or null."""
     from helper_backup import SUPERVISOR_BASE_URL, _auth_headers
     try:
@@ -465,7 +515,7 @@ async def get_update_progress():
 
 
 @app.get("/updates")
-async def fetch_available_updates():
+def fetch_available_updates():
     """Returns all available updates: OS, Core, Supervisor, and add-ons."""
     try:
         updates = get_available_updates()
@@ -524,8 +574,19 @@ async def trigger_addon_update(slug: str, background_tasks: BackgroundTasks):
 
 
 @app.post("/updates/all")
-async def trigger_all_updates(background_tasks: BackgroundTasks):
-    """Triggers updates for all available components (fire-and-forget)."""
+def trigger_all_updates(background_tasks: BackgroundTasks):
+    """Triggers updates for all available components (fire-and-forget).
+
+    The updates run one after another, in an order chosen so that nothing
+    restarts underneath the ones still queued:
+      1. other add-ons
+      2. Home Assistant Core
+      3. Supervisor (restarts itself; we wait until it answers again)
+      4. Home Assistant OS (reboots the host)
+      5. this connector (restarts this process)
+    Whatever comes after a reboot or a self-restart doesn't run; it stays in
+    the available-updates list for the next run.
+    """
     try:
         updates = get_available_updates()
     except EnvironmentError as e:
@@ -535,32 +596,49 @@ async def trigger_all_updates(background_tasks: BackgroundTasks):
         logger.error("Failed to reach Supervisor for available updates: %s", e)
         raise HTTPException(status_code=502, detail=f"Supervisor connection error: {str(e)}")
 
-    UPDATE_LABELS = {
-        "core": "Home Assistant Core",
-        "os": "Home Assistant OS",
-        "supervisor": "Supervisor",
-    }
-    UPDATE_HANDLERS = {
-        "core": update_core,
-        "os": update_os,
-        "supervisor": update_supervisor,
-    }
+    available_types = {item.get("update_type") for item in updates}
+
+    addon_slugs = []
+    for item in updates:
+        if item.get("update_type") == "addon":
+            addon_slug = item.get("panel_path", "").rstrip("/").split("/")[-1]
+            if ADDON_SLUG_PATTERN.match(addon_slug):
+                addon_slugs.append(addon_slug)
+
+    self_slug = get_self_slug()
+    if self_slug is None:
+        # Couldn't ask the Supervisor — recognise ourselves by name instead
+        # (slugs are "<repository hash>_fleet_assistant_connector[_dev]").
+        self_slug = next(
+            (s for s in addon_slugs if s.endswith(("_fleet_assistant_connector", "_fleet_assistant_connector_dev"))),
+            None,
+        )
+    other_addons = [s for s in addon_slugs if s != self_slug]
+
+    plan = [(f"Add-on '{s}'", update_addon, (s,), s) for s in other_addons]
+    if "core" in available_types:
+        plan.append(("Home Assistant Core", update_core, (), "core"))
+    if "supervisor" in available_types:
+        plan.append(("Supervisor", _update_supervisor_and_wait, (), "supervisor"))
+    if "os" in available_types:
+        plan.append(("Home Assistant OS", update_os, (), "os"))
+    if self_slug and self_slug in addon_slugs:
+        plan.append((f"Add-on '{self_slug}' (this connector)", update_addon, (self_slug,), self_slug))
 
     queued = []
-    for item in updates:
-        update_type = item.get("update_type")
-        if update_type in UPDATE_HANDLERS:
-            background_tasks.add_task(_run_update, UPDATE_LABELS[update_type], UPDATE_HANDLERS[update_type])
-            queued.append(update_type)
-        elif update_type == "addon":
-            panel_path = item.get("panel_path", "")
-            addon_slug = panel_path.rstrip("/").split("/")[-1]
-            if ADDON_SLUG_PATTERN.match(addon_slug):
-                background_tasks.add_task(_run_update, f"Add-on '{addon_slug}'", update_addon, addon_slug)
-                queued.append(addon_slug)
+    for label, fn, args, name in plan:
+        background_tasks.add_task(_run_update, label, fn, *args)
+        queued.append(name)
 
     logger.info("Bulk update triggered: %s", queued if queued else "nothing to update")
     return {"status": "triggered", "queued": queued}
+
+
+def _update_supervisor_and_wait() -> None:
+    """Updates the Supervisor, then waits for it to come back so the next queued update can reach it."""
+    update_supervisor()
+    if not wait_for_supervisor():
+        raise RuntimeError("Supervisor did not come back within 5 minutes after its update")
 
 
 def _uvicorn_log_config():
@@ -568,7 +646,7 @@ def _uvicorn_log_config():
     log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
     for formatter in log_config["formatters"].values():
         formatter["fmt"] = "%(asctime)s " + formatter["fmt"]
-        formatter["datefmt"] = "%Y-%m-%d %H:%M:%S"
+        formatter["datefmt"] = LOG_DATEFMT
     return log_config
 
 

@@ -86,15 +86,16 @@ cp "${config_dir}/${clientname}.conf" "/etc/wireguard/${clientname}.conf" ||
     bashio::exit.nok "Unable to copy config file to /etc/wireguard"
 
 # Always shown regardless of log_level — needed every startup to pair with the server.
-bashio::log.blue "[$(date +%T)] WireGuard public key: ${peer_public_key}"
+bashio::log.blue "[$(date +"${__BASHIO_LOG_TIMESTAMP}")] WireGuard public key: ${peer_public_key}"
 
 # --- Check that Home Assistant trusts this add-on as a reverse proxy ---
 # Home Assistant needs use_x_forwarded_for + trusted_proxies set to the add-on
 # network (172.30.33.0/24) for it to correctly identify proxied requests.
 # This moved from configuration.yaml to UI-managed storage in HA 2026.7+.
 TRUSTED_PROXY_CIDR="172.30.33.0/24"
-HTTP_STORAGE="/config/.storage/http"
-CONFIG_FILE="/config/configuration.yaml"
+# Home Assistant's config folder is mapped read-only at /homeassistant (config.yaml `map`).
+HTTP_STORAGE="/homeassistant/.storage/http"
+CONFIG_FILE="/homeassistant/configuration.yaml"
 proxy_configured=false
 
 if [ -f "${HTTP_STORAGE}" ]; then

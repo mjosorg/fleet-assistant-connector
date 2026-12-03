@@ -16,7 +16,7 @@
 declare ts
 
 if bashio::supervisor.ping; then
-    ts="[$(date +%T)]"
+    ts="[$(date +"${__BASHIO_LOG_TIMESTAMP}")]"
 
     bashio::log.blue \
         '-----------------------------------------------------------'
