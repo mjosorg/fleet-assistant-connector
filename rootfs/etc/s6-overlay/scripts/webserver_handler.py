@@ -492,9 +492,24 @@ async def get_repairs():
     return {"issues": issues}
 
 
+def _install_percentage(attributes: dict) -> int | None:
+    """Returns the install progress (1-100) from an update entity's attributes, or None.
+
+    Home Assistant reports it in `update_percentage`, with `in_progress` as a
+    plain bool. Older versions put the number in `in_progress` itself.
+    """
+    in_progress = attributes.get("in_progress")
+    if not in_progress:
+        return None
+    for value in (attributes.get("update_percentage"), in_progress):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 1:
+            return int(value)
+    return None
+
+
 @app.get("/updates/progress")
 def get_update_progress():
-    """Returns numeric install progress (0-100) for any update entity currently installing, or null."""
+    """Returns numeric install progress (1-100) for any update entity currently installing, or null."""
     from helper_backup import SUPERVISOR_BASE_URL, _auth_headers
     try:
         response = requests.get(
@@ -506,9 +521,9 @@ def get_update_progress():
         for state in response.json():
             if not state.get("entity_id", "").startswith("update."):
                 continue
-            in_progress = state.get("attributes", {}).get("in_progress")
-            if isinstance(in_progress, (int, float)) and not isinstance(in_progress, bool) and in_progress > 0:
-                return {"in_progress": int(in_progress), "entity_id": state["entity_id"]}
+            percentage = _install_percentage(state.get("attributes", {}))
+            if percentage is not None:
+                return {"in_progress": percentage, "entity_id": state["entity_id"]}
     except requests.RequestException:
         pass
     return {"in_progress": None}

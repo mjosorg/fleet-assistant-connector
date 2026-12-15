@@ -2,7 +2,7 @@
 
 The contract between this add-on and the Fleet Assistant server. Source of truth is
 `rootfs/etc/s6-overlay/scripts/webserver_handler.py`; update this file in the same commit as any
-change to it. Describes version 2026.12.01.
+change to it. Describes version 2026.12.02.
 
 ## Access
 
@@ -25,7 +25,7 @@ change to it. Describes version 2026.12.01.
 | `GET /backup/download/{slug}` | The backup as an `application/x-tar` stream. `Content-Length` is only sent when known. An unknown backup gives `502`, not `404`. |
 | `DELETE /backup/delete/{slug}` | `{"status": "success", "slug", "message"}`. `404` if it does not exist. |
 | `GET /updates` | `{"status", "updates": [...]}`, passed through from the Supervisor's `/available_updates`. `update_type` is `core`, `os`, `supervisor` or `addon`; an add-on's slug is the last part of `panel_path`. |
-| `GET /updates/progress` | `{"in_progress": 1-100, "entity_id"}`, or `{"in_progress": null}` when nothing is installing, the state could not be read, or no percentage is found. Only a number in the update entity's `in_progress` attribute is read. Current Home Assistant versions put the percentage in `update_percentage` instead, so there the answer is always `null`. |
+| `GET /updates/progress` | `{"in_progress": 1-100, "entity_id"}`, or `{"in_progress": null}` when nothing is installing, the state could not be read, or Home Assistant has not reported a percentage. So `null` does not prove that nothing is installing. Before 2026.12.02 the answer is always `null` on current Home Assistant versions. |
 | `POST /updates/core`, `/updates/os`, `/updates/supervisor` | `{"status": "triggered", "message"}` |
 | `POST /updates/addon/{slug}` | `{"status": "triggered", "message"}` |
 | `POST /updates/all` | `{"status": "triggered", "queued": [...]}`. `queued` holds add-on slugs, `core`, `supervisor` and `os`, in the order they run. The connector itself is last. |
@@ -58,7 +58,7 @@ The add-on options in `config.yaml` are also part of the contract, because the s
 `server.fleet_assistant_server_ip`. All are required except `log_level`.
 
 The stable add-on (`main`) at 2026.12.01 also requires `server.installation_id`, although nothing reads
-it. The dev add-on at the same version does not have the option.
+it. The dev add-on does not have the option.
 
 ## Changing the contract
 

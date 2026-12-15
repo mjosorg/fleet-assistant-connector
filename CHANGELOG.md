@@ -1,3 +1,7 @@
+## 2026.12.02
+- Fixed `/updates/progress` always answering `null` on current Home Assistant versions. The percentage is now read from the update entity's `update_percentage` attribute, with the number older versions put in `in_progress` as a fallback. The response format is unchanged.
+- Added `API.md`, which documents the API and the add-on options the server depends on.
+
 ## 2026.12.01
 - Log lines now show the date and timezone as well as the time (e.g. `2026-12-01 12:12:40 UTC+0100`, the offset from UTC), using Home Assistant's configured timezone. This applies to every log line: bashio's own lines, the startup banner, the log-level and WireGuard key lines, and the webserver's and uvicorn's logs.
 
