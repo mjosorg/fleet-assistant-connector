@@ -89,6 +89,26 @@ async def only_allow_fleet_server(request: Request, call_next):
     return await call_next(request)
 
 
+# --- Supervisor errors ---
+def _supervisor_error(e: requests.HTTPError) -> str:
+    """Status code plus the Supervisor's own error message, for the log.
+
+    The Supervisor answers errors with {"result": "error", "message": ...};
+    the status code alone (often a bare 400) does not say what went wrong.
+    """
+    response = e.response
+    if response is None:
+        return str(e)
+    try:
+        message = response.json().get("message")
+    except ValueError:
+        message = None
+    if not message:
+        message = (response.text or "").strip()
+    message = " ".join(str(message).split())[:300]
+    return f"{response.status_code}: {message}" if message else str(response.status_code)
+
+
 # --- Supervisor resolution-center issue enrichment ---
 # The Supervisor's /resolution/info only gives back machine slugs (type, context,
 # reference) — no severity or human-readable text. This maps each known issue
@@ -231,7 +251,7 @@ def system_health():
         response.raise_for_status()
         d = response.json().get("data", {})
     except requests.HTTPError as e:
-        logger.error("Failed to fetch host info from Supervisor: HTTP %s", e.response.status_code)
+        logger.error("Failed to fetch host info from Supervisor: HTTP %s", _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
     except requests.RequestException as e:
         logger.error("Failed to reach Supervisor for host info: %s", e)
@@ -290,7 +310,7 @@ def fetch_addons():
             "apps": apps
         }
     except requests.HTTPError as e:
-        logger.error("Failed to fetch add-on list from Supervisor: HTTP %s", e.response.status_code)
+        logger.error("Failed to fetch add-on list from Supervisor: HTTP %s", _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
     except requests.RequestException as e:
         logger.error("Failed to reach Supervisor for add-on list: %s", e)
@@ -318,7 +338,7 @@ def create_partial_backup(request: BackupRequest):
             "message": f"Partial backup '{request.name}' started"
         }
     except requests.HTTPError as e:
-        logger.error("Backup '%s' failed: Supervisor API error %s", request.name, e.response.status_code)
+        logger.error("Backup '%s' failed: Supervisor API error %s", request.name, _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
     except requests.RequestException as e:
         logger.error("Backup '%s' failed: Supervisor connection error: %s", request.name, e)
@@ -338,7 +358,7 @@ def backup_info_endpoint(slug: str):
     try:
         info = get_backup_info(slug)
     except requests.HTTPError as e:
-        logger.error("Failed to fetch backup info for '%s': Supervisor API error %s", slug, e.response.status_code)
+        logger.error("Failed to fetch backup info for '%s': Supervisor API error %s", slug, _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
     except requests.RequestException as e:
         logger.error("Failed to fetch backup info for '%s': %s", slug, e)
@@ -373,7 +393,7 @@ def download_backup_endpoint(slug: str, background_tasks: BackgroundTasks):
             headers=headers,
         )
     except requests.HTTPError as e:
-        logger.error("Failed to download backup '%s': Supervisor API error %s", slug, e.response.status_code)
+        logger.error("Failed to download backup '%s': Supervisor API error %s", slug, _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
     except requests.RequestException as e:
         logger.error("Failed to download backup '%s': %s", slug, e)
@@ -396,7 +416,7 @@ def delete_backup_endpoint(slug: str):
         status_code = e.response.status_code
         if status_code == 404:
             raise HTTPException(status_code=404, detail=f"Backup {slug} not found")
-        logger.error("Failed to delete backup '%s': Supervisor API error %s", slug, status_code)
+        logger.error("Failed to delete backup '%s': Supervisor API error %s", slug, _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {status_code}")
     except requests.RequestException as e:
         logger.error("Failed to delete backup '%s': %s", slug, e)
@@ -458,7 +478,7 @@ def _fetch_supervisor_repair_issues() -> list:
                 "source": "supervisor",
             })
     except requests.HTTPError as e:
-        logger.error("Failed to fetch repairs from Supervisor: HTTP %s", e.response.status_code)
+        logger.error("Failed to fetch repairs from Supervisor: HTTP %s", _supervisor_error(e))
     except requests.RequestException as e:
         logger.error("Failed to reach Supervisor for repairs: %s", e)
     return issues
@@ -536,7 +556,7 @@ def fetch_available_updates():
         updates = get_available_updates()
         return {"status": "success", "updates": updates}
     except requests.HTTPError as e:
-        logger.error("Failed to fetch available updates: Supervisor API error %s", e.response.status_code)
+        logger.error("Failed to fetch available updates: Supervisor API error %s", _supervisor_error(e))
         raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
     except requests.RequestException as e:
         logger.error("Failed to reach Supervisor for available updates: %s", e)
@@ -551,6 +571,8 @@ def _run_update(label, fn, *args):
     try:
         fn(*args)
         logger.info("%s update completed", label)
+    except requests.HTTPError as e:
+        logger.error("%s update failed: Supervisor API error %s", label, _supervisor_error(e))
     except Exception as e:
         logger.error("%s update failed: %s", label, e)
 
