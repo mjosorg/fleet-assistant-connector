@@ -57,8 +57,9 @@ The add-on options in `config.yaml` are also part of the contract, because the s
 `log_level`, `server.host`, `server.port`, `server.publickey`, `server.tunnelip` and
 `server.fleet_assistant_server_ip`. All are required except `log_level`.
 
-The stable add-on (`main`) at 2026.12.01 also requires `server.installation_id`, although nothing reads
-it. The dev add-on does not have the option.
+Stable versions up to 2026.12.01 also require `server.installation_id`, although nothing reads it.
+Keep sending it while such installations exist. From 2026.12.03 it is no longer an option, and a value
+sent anyway is ignored with a warning in the Supervisor log.
 
 ## Changing the contract
 
