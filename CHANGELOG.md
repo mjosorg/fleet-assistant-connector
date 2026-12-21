@@ -1,3 +1,11 @@
+## 2026.12.03
+- When the Supervisor answers with an error, the log now shows its own message as well as the status code, e.g. `HTTP 400: System is not ready with state: setup` instead of only `HTTP 400`. This also applies to failed updates. The API's responses are unchanged.
+- Removed the `server.installation_id` option from the stable add-on. Nothing has read it since 2026.07.00, and it made Home Assistant refuse a config without it. An existing value is ignored.
+
+## 2026.12.02
+- Fixed `/updates/progress` always answering `null` on current Home Assistant versions. The percentage is now read from the update entity's `update_percentage` attribute, with the number older versions put in `in_progress` as a fallback. The response format is unchanged.
+- Added `API.md`, which documents the API and the add-on options the server depends on.
+
 ## 2026.12.01
 - Log lines now show the date and timezone as well as the time (e.g. `2026-12-01 12:12:40 UTC+0100`, the offset from UTC), using Home Assistant's configured timezone. This applies to every log line: bashio's own lines, the startup banner, the log-level and WireGuard key lines, and the webserver's and uvicorn's logs.
 

@@ -1,6 +1,6 @@
 name: "Fleet Assistant Connector"
 description: "Fleet assistant connector"
-version: "2026.12.01"
+version: "2026.12.03"
 slug: "fleet_assistant_connector"
 init: false
 url: https://github.com/mjosorg/fleet-assistant-connector
@@ -28,7 +28,6 @@ options:
     port: 51820
     publickey: inputpublickeyfrommaster
     tunnelip: inputtunnelIP
-    installation_id: Installation ID
     fleet_assistant_server_ip: Fleet Assistant Server IP
 
 schema:
@@ -38,5 +37,4 @@ schema:
     port: port
     publickey: str
     tunnelip: str
-    installation_id: str
     fleet_assistant_server_ip: str
