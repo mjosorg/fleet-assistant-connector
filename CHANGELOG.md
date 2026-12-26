@@ -1,3 +1,6 @@
+## 2026.12.04
+- `/backup/create` accepts `background: true`: it starts the backup and answers at once with a `job_id`, instead of waiting. The new `GET /backup/job/{job_id}` tells whether it is running, succeeded or failed. This removes the 10-minute limit, which large backups (e.g. with Home Assistant's database) could hit: the caller got an error while the finished backup was left behind on the installation. Without the field nothing changes.
+
 ## 2026.12.03
 - When the Supervisor answers with an error, the log now shows its own message as well as the status code, e.g. `HTTP 400: System is not ready with state: setup` instead of only `HTTP 400`. This also applies to failed updates. The API's responses are unchanged.
 - Removed the `server.installation_id` option from the stable add-on. Nothing has read it since 2026.07.00, and it made Home Assistant refuse a config without it. An existing value is ignored.

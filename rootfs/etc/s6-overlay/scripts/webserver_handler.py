@@ -16,6 +16,9 @@ import uvicorn.config
 
 from helper_backup import (
     create_partial_backup_supervisor,
+    start_partial_backup_supervisor,
+    get_job,
+    get_job_errors,
     get_backup_stream,
     delete_backup_from_supervisor,
     get_installed_addons,
@@ -185,12 +188,18 @@ def _describe_issue(issue: dict) -> dict:
 
 # --- Slug validation ---
 SLUG_PATTERN = re.compile(r'^[a-f0-9]{8}$')
+JOB_ID_PATTERN = re.compile(r'^[a-f0-9]{32}$')
 ADDON_SLUG_PATTERN = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 
 def validate_slug(slug: str) -> str:
     if not SLUG_PATTERN.match(slug):
         raise HTTPException(status_code=400, detail="Invalid backup slug format")
     return slug
+
+def validate_job_id(job_id: str) -> str:
+    if not JOB_ID_PATTERN.match(job_id):
+        raise HTTPException(status_code=400, detail="Invalid job id format")
+    return job_id
 
 def validate_addon_slug(slug: str) -> str:
     if not ADDON_SLUG_PATTERN.match(slug):
@@ -204,6 +213,7 @@ class BackupRequest(BaseModel):
     folders: Optional[List[str]] = None
     homeassistant: Optional[bool] = True
     homeassistant_exclude_database: Optional[bool] = False
+    background: Optional[bool] = False
 
 # --- Routes ---
 
@@ -322,8 +332,14 @@ def fetch_addons():
 
 @app.post("/backup/create")
 def create_partial_backup(request: BackupRequest):
-    """Triggers a partial backup via the Supervisor."""
+    """Makes a partial backup via the Supervisor.
+
+    Waits until it is done, or with `background` only starts it: the caller
+    then follows it with /backup/job/{job_id}.
+    """
     try:
+        if request.background:
+            return _start_background_backup(request)
         backup_slug = create_partial_backup_supervisor(
             name=request.name,
             selected_slugs=request.addons,
@@ -349,6 +365,56 @@ def create_partial_backup(request: BackupRequest):
     except EnvironmentError as e:
         logger.error("Backup '%s' failed: %s", request.name, e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _start_background_backup(request: BackupRequest) -> dict:
+    job_id = start_partial_backup_supervisor(
+        name=request.name,
+        selected_slugs=request.addons,
+        folders=request.folders,
+        include_ha=request.homeassistant,
+        exclude_database=request.homeassistant_exclude_database,
+    )
+    # The job already knows the slug. It's only a convenience here (so the caller
+    # can find the backup even if the job is lost), so never fail the start on it.
+    slug = None
+    try:
+        slug = (get_job(job_id) or {}).get("reference")
+    except (requests.RequestException, ValueError) as e:
+        logger.warning("Could not look up the slug for backup job %s: %s", job_id, e)
+    logger.info("Partial backup '%s' started in the background (job=%s, slug=%s)", request.name, job_id, slug)
+    return {
+        "status": "started",
+        "job_id": job_id,
+        "slug": slug,
+        "message": f"Partial backup '{request.name}' started",
+    }
+
+
+@app.get("/backup/job/{job_id}")
+def backup_job_endpoint(job_id: str):
+    """Returns how a backup started with `background` is doing: running, success or failed."""
+    validate_job_id(job_id)
+    try:
+        job = get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Backup job {job_id} not found")
+        slug = job.get("reference")
+        if not job.get("done"):
+            return {"status": "running", "slug": slug, "errors": []}
+        # A single add-on or folder can fail without the backup being discarded,
+        # so errors alone don't mean failure; whether the backup exists does.
+        errors = get_job_errors(job)
+        if slug and get_backup_info(slug):
+            return {"status": "success", "slug": slug, "errors": errors}
+    except requests.HTTPError as e:
+        logger.error("Failed to follow backup job '%s': Supervisor API error %s", job_id, _supervisor_error(e))
+        raise HTTPException(status_code=502, detail=f"Supervisor API error: {e.response.status_code}")
+    except requests.RequestException as e:
+        logger.error("Failed to follow backup job '%s': %s", job_id, e)
+        raise HTTPException(status_code=502, detail=f"Supervisor connection error: {str(e)}")
+    logger.error("Backup job '%s' failed: %s", job_id, "; ".join(errors) or "no reason given")
+    return {"status": "failed", "slug": slug, "errors": errors}
 
 
 @app.get("/backup/info/{slug}")

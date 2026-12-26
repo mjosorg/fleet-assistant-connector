@@ -2,7 +2,7 @@
 
 The contract between this add-on and the Fleet Assistant server. Source of truth is
 `rootfs/etc/s6-overlay/scripts/webserver_handler.py`; update this file in the same commit as any
-change to it. Describes version 2026.12.02.
+change to it. Describes version 2026.12.04.
 
 ## Access
 
@@ -20,7 +20,8 @@ change to it. Describes version 2026.12.02.
 | `GET /system` | `cpu_percent`, `memory_used`, `memory_total` (MB), `disk_used`, `disk_total` (GB), `board`, `os_version`, `hostname`. Any value can be `null`. |
 | `GET /apps` | `{"status", "count", "apps": [...]}`. Each app is passed through unchanged from the Supervisor's `/addons`. |
 | `GET /repairs` | `{"issues": [{"title", "description", "domain", "severity", "source"}]}`. `source` is `supervisor` or `ha_core`. Dismissed issues and the Supervisor's `no_current_backup` are left out. If a source fails it is skipped and the answer is still `200`, so an empty list does not prove there are no issues. |
-| `POST /backup/create` | `{"status": "success", "slug", "message"}`. Answers only when the backup is done, even though `message` says "started". After 10 minutes without an answer from the Supervisor it gives `502`; the backup may still finish. |
+| `POST /backup/create` | `{"status": "success", "slug", "message"}`. Answers only when the backup is done, even though `message` says "started". After 10 minutes without an answer from the Supervisor it gives `502`; the backup may still finish. With `background: true` it answers at once instead: `{"status": "started", "job_id", "slug", "message"}`, where `slug` can be `null`. |
+| `GET /backup/job/{job_id}` | From 2026.12.04. `{"status", "slug", "errors": [...]}` for a backup started with `background`. `status` is `running`, `success` or `failed`; a failed backup is also `200`. `errors` holds the Supervisor's messages, and can be non-empty on `success` when a single add-on or folder failed. `404` if the Supervisor does not know the job. |
 | `GET /backup/info/{slug}` | `{"status": "ready", "size", "name"}`, `size` in MB. `202` with `{"detail": ...}` when the Supervisor does not know the backup (yet). |
 | `GET /backup/download/{slug}` | The backup as an `application/x-tar` stream. `Content-Length` is only sent when known. An unknown backup gives `502`, not `404`. |
 | `DELETE /backup/delete/{slug}` | `{"status": "success", "slug", "message"}`. `404` if it does not exist. |
@@ -38,16 +39,26 @@ Body for `POST /backup/create`:
 | `addons` | list of add-on slugs | required |
 | `folders` | list of folder names | `["ssl"]` |
 | `homeassistant` | bool | `true` |
-| `homeassistant_exclude_database` | bool | `false` |
+| `homeassistant_exclude_database` | bool | `false`, so Home Assistant's database is included |
+| `background` | bool | `false`. From 2026.12.04; versions before it ignore the field |
 
-Backup slugs are 8 lowercase hex characters. Add-on slugs are 1–64 of `a-z A-Z 0-9 _ -`.
+Backup slugs are 8 lowercase hex characters. Add-on slugs are 1–64 of `a-z A-Z 0-9 _ -`. Job ids
+are 32 lowercase hex characters.
 
 ## Behaviour callers must handle
 
+- **Large backups need `background`.** Including the database can make a backup much bigger and slower.
+  Without `background`, one that takes over 10 minutes gives `502` with no slug and is left on the
+  installation when it finishes.
+- **`background` works against every version.** Look at `status` in the answer: `started` means follow
+  the job, `success` means an older connector that waited until the backup was done. Keep the long
+  timeout for those.
+- **A job can disappear.** The Supervisor forgets its jobs when it restarts, and some time after they are
+  done. On `404`, check `GET /backup/info/{slug}` if the slug is known.
 - **Updates are fire-and-forget.** `triggered` does not mean the update succeeded; errors only show up
   in the add-on log. Poll `GET /updates` until the item is gone.
 - **The connection can drop** during Core, OS, Supervisor and connector updates. That is expected.
-- **Errors** use FastAPI's `{"detail": ...}`: `400` invalid slug, `403` wrong caller, `422` invalid
+- **Errors** use FastAPI's `{"detail": ...}`: `400` invalid slug or job id, `403` wrong caller, `422` invalid
   body, `500` missing Supervisor token, `502` Supervisor error or no connection to it. Some endpoints
   answer a missing token with a plain-text `500` instead of JSON.
 
